@@ -1,0 +1,11 @@
+[tools]
+python = "3.13"
+uv = "0.13.9"
+
+[tasks.preview]
+description = "Arm a 14s framing preview window"
+run = "uv run howdy-popup arm --secs 14"
+
+[tasks.frame]
+description = "Print current preview PNG path"
+run = "uv run howdy-popup frame"

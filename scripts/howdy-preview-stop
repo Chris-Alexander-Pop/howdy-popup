@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# PAM session hook — tear down framing preview immediately after auth succeeds.
+set -uo pipefail
+
+if [[ "$(id -u)" -eq 0 ]]; then
+	TARGET_USER="${PAM_USER:-}"
+	[[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]] && TARGET_USER="${PAM_RUSER:-}"
+	[[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]] && TARGET_USER="${SUDO_USER:-}"
+	if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
+		for sock in /run/user/*/wayland-*; do
+			[[ -e "$sock" ]] || continue
+			TARGET_USER="$(stat -c '%U' "$sock" 2>/dev/null || true)"
+			[[ -n "$TARGET_USER" && "$TARGET_USER" != "root" ]] && break
+		done
+	fi
+	if [[ -n "$TARGET_USER" && "$TARGET_USER" != "root" ]]; then
+		TARGET_UID="$(id -u "$TARGET_USER" 2>/dev/null || true)"
+		TARGET_GID="$(id -g "$TARGET_USER" 2>/dev/null || true)"
+		if [[ -n "$TARGET_UID" && -n "$TARGET_GID" ]]; then
+			export HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+			export XDG_RUNTIME_DIR="/run/user/${TARGET_UID}"
+			export USER="$TARGET_USER"
+			export LOGNAME="$TARGET_USER"
+			exec setpriv --reuid="$TARGET_UID" --regid="$TARGET_GID" --init-groups "$0" "$@"
+		fi
+	fi
+fi
+
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+	SOURCE="$(readlink "$SOURCE")"
+	[[ "$SOURCE" == /* ]] || SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$SOURCE"
+done
+ROOT="$(cd "$(dirname "$SOURCE")/.." && pwd)"
+
+UID_NUM="$(id -u)"
+export HOME="${HOME:-$(getent passwd "$UID_NUM" | cut -d: -f6)}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/${UID_NUM}}"
+echo "stop-bash $(date +%s)" >>"$XDG_RUNTIME_DIR/howdy-preview.log" 2>/dev/null || true
+
+unset VIRTUAL_ENV
+PY="$ROOT/.venv/bin/python"
+if [[ ! -x "$PY" ]]; then
+	exit 0
+fi
+"$PY" -m howdy_popup stop >>"$XDG_RUNTIME_DIR/howdy-preview.log" 2>&1 || true
+exit 0

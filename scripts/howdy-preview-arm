@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# PAM / hyprlock entry — arm Howdy framing popup.
+# Keep this robust under pam_exec's bare environment (including seteuid -> root).
+set -uo pipefail
+
+if [[ "$(id -u)" -eq 0 ]]; then
+	TARGET_USER="${PAM_USER:-}"
+	[[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]] && TARGET_USER="${PAM_RUSER:-}"
+	[[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]] && TARGET_USER="${SUDO_USER:-}"
+	if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
+		for sock in /run/user/*/wayland-*; do
+			[[ -e "$sock" ]] || continue
+			TARGET_USER="$(stat -c '%U' "$sock" 2>/dev/null || true)"
+			[[ -n "$TARGET_USER" && "$TARGET_USER" != "root" ]] && break
+		done
+	fi
+	if [[ -n "$TARGET_USER" && "$TARGET_USER" != "root" ]]; then
+		TARGET_UID="$(id -u "$TARGET_USER" 2>/dev/null || true)"
+		TARGET_GID="$(id -g "$TARGET_USER" 2>/dev/null || true)"
+		if [[ -n "$TARGET_UID" && -n "$TARGET_GID" ]]; then
+			export HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+			export XDG_RUNTIME_DIR="/run/user/${TARGET_UID}"
+			export USER="$TARGET_USER"
+			export LOGNAME="$TARGET_USER"
+			exec setpriv --reuid="$TARGET_UID" --regid="$TARGET_GID" --init-groups "$0" "$@"
+		fi
+	fi
+fi
+
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+	SOURCE="$(readlink "$SOURCE")"
+	[[ "$SOURCE" == /* ]] || SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$SOURCE"
+done
+ROOT="$(cd "$(dirname "$SOURCE")/.." && pwd)"
+
+UID_NUM="$(id -u)"
+export HOME="${HOME:-$(getent passwd "$UID_NUM" | cut -d: -f6)}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/${UID_NUM}}"
+mkdir -p "$XDG_RUNTIME_DIR"
+# Prove PAM actually invoked us (even if python fails later)
+echo "arm-bash $(date +%s) uid=$UID_NUM" >>"$XDG_RUNTIME_DIR/howdy-preview.log" 2>/dev/null || true
+
+if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+	for cand in "$XDG_RUNTIME_DIR"/wayland-*; do
+		[[ -e "$cand" ]] || continue
+		export WAYLAND_DISPLAY="$(basename "$cand")"
+		break
+	done
+fi
+
+unset VIRTUAL_ENV
+PY="$ROOT/.venv/bin/python"
+if [[ ! -x "$PY" ]]; then
+	echo "howdy-preview-arm: missing $PY" >>"$XDG_RUNTIME_DIR/howdy-preview.log" 2>/dev/null || true
+	exit 0
+fi
+# Serialize arm calls — hyprlock-face-unlock + PAM both fire and used to race on /dev/video2
+exec 9>"$XDG_RUNTIME_DIR/howdy-preview.arm.lock"
+flock -w 8 9 || true
+# Don't use set -e — pam_exec optional must not fail the stack; always exit 0
+"$PY" -m howdy_popup arm "$@" >>"$XDG_RUNTIME_DIR/howdy-preview.log" 2>&1 || true
+exit 0

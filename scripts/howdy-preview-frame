@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# hyprlock reload_cmd — print current preview PNG (or transparent idle).
+# Pure-bash so hyprlock's 1s reload_cmd stays cheap.
+set -uo pipefail
+
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+IDLE="$ROOT/assets/preview-idle.png"
+UNTIL_FILE="$RUNTIME/howdy-preview.until"
+A="$RUNTIME/howdy-preview-a.png"
+B="$RUNTIME/howdy-preview-b.png"
+STABLE="$RUNTIME/howdy-preview.png"
+
+now="$(date +%s)"
+until_ts=0
+if [[ -f "$UNTIL_FILE" ]]; then
+	until_ts="$(tr -cd '0-9' <"$UNTIL_FILE" || true)"
+	until_ts="${until_ts:-0}"
+fi
+
+if (( now >= until_ts )); then
+	printf '%s\n' "$IDLE"
+	exit 0
+fi
+
+newest=""
+newest_mtime=-1
+for cand in "$A" "$B" "$STABLE"; do
+	[[ -f "$cand" ]] || continue
+	mtime="$(stat -c '%Y' "$cand" 2>/dev/null || echo -1)"
+	if (( mtime > newest_mtime )); then
+		newest_mtime=$mtime
+		newest=$cand
+	fi
+done
+
+if [[ -n "$newest" ]]; then
+	printf '%s\n' "$newest"
+else
+	printf '%s\n' "$IDLE"
+fi
