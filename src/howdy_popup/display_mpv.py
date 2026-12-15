@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from howdy_popup.paths import PANEL_H, PANEL_W, WINDOW_H, WINDOW_W
+from howdy_popup.paths import PANEL_H, PANEL_W, WINDOW_H, WINDOW_W, runtime_dir
 
 
 class MpvDisplay:
@@ -32,6 +32,8 @@ class MpvDisplay:
         self._ffmpeg: subprocess.Popen[bytes] | None = None
         self._mpv: subprocess.Popen[bytes] | None = None
         self._started = False
+        self._logged_dead = False
+        self._err = open(runtime_dir() / "howdy-mpv.log", "ab", buffering=0)
 
     @property
     def alive(self) -> bool:
@@ -78,7 +80,7 @@ class MpvDisplay:
                 ],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=self._err,
             )
             # force-window=yes -> maps window immediately upon first decoded frame (no black box)
             # Explicit mpjpeg format + tiny probesize eliminates demuxer startup lag
@@ -110,11 +112,18 @@ class MpvDisplay:
                     "--video-latency-hacks=yes",
                     "--vd-lavc-threads=1",
                     "--profile=low-latency",
+                    # polkit-agent-helper uses DevicePolicy=closed and only allows
+                    # the camera and uinput. The gpu/VAAPI output opens
+                    # /dev/dri/renderD128, gets EPERM, and mpv exits after one
+                    # frame. sudo is not in that sandbox, so it stayed up.
+                    # wlshm is software Wayland and does not touch the GPU node.
+                    "--hwdec=no",
+                    "--vo=wlshm",
                     "-",
                 ],
                 stdin=self._ffmpeg.stdout,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stderr=self._err,
             )
             if self._ffmpeg.stdout is not None:
                 self._ffmpeg.stdout.close()
@@ -143,12 +152,25 @@ class MpvDisplay:
                 return
 
         if not self.alive or self._ffmpeg is None or self._ffmpeg.stdin is None:
+            self._note_dead("show")
             return
         try:
             self._ffmpeg.stdin.write(frame.tobytes())
             self._ffmpeg.stdin.flush()
         except BrokenPipeError:
+            self._note_dead("pipe")
             self.close()
+
+    def _note_dead(self, why: str) -> None:
+        if self._logged_dead:
+            return
+        self._logged_dead = True
+        ff = self._ffmpeg.poll() if self._ffmpeg is not None else None
+        mv = self._mpv.poll() if self._mpv is not None else None
+        try:
+            self._err.write(f"\n[display] dead why={why} ffmpeg={ff} mpv={mv}\n".encode())
+        except OSError:
+            pass
 
     def close(self) -> None:
         if self._ffmpeg is not None and self._ffmpeg.stdin:
@@ -167,3 +189,9 @@ class MpvDisplay:
         self._ffmpeg = None
         self._mpv = None
         self._started = False
+        if self._err is not None:
+            try:
+                self._err.close()
+            except OSError:
+                pass
+            self._err = None

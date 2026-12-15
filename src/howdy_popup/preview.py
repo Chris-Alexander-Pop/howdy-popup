@@ -364,18 +364,6 @@ def hyprlock_running() -> bool:
         return False
 
 
-def _howdy_compare_running() -> bool:
-    try:
-        subprocess.check_call(
-            ["pidof", "howdy-compare"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        return True
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return False
-
-
 # howdy add|test open the camera after PAM; keep the loopback producer alive for them.
 _HOWDY_CAMERA_CLI_RE = re.compile(
     r"(?:^|[\s/])howdy(?:\s+\S+)*\s+(add|test)(?:\s|$)"
@@ -511,8 +499,6 @@ def run_preview(*, deadline: int, show_window: bool) -> int:
     last_ir: np.ndarray | None = None  # last lit IR for UI (skip blank alternates)
     ir_live = False
     marked_ready = False
-    seen_howdy = False
-    howdy_gone_at: float | None = None
     seen_cli = False
     cli_gone_at: float | None = None
 
@@ -529,16 +515,10 @@ def run_preview(*, deadline: int, show_window: bool) -> int:
                         cli_gone_at = time.time()
                     elif time.time() - cli_gone_at >= 0.2:
                         break
-            else:
-                # Normal auth: close promptly once howdy-compare finishes
-                if _howdy_compare_running():
-                    seen_howdy = True
-                    howdy_gone_at = None
-                elif seen_howdy:
-                    if howdy_gone_at is None:
-                        howdy_gone_at = time.time()
-                    elif time.time() - howdy_gone_at >= 0.12:
-                        break
+            # Normal auth used to close 120ms after howdy-compare exited. That
+            # process ends when the face matches, but pam_howdy is still in its
+            # password conversation, so the panel vanished while Howdy kept going.
+            # PAM session stop (or the until deadline) closes it instead.
 
             ir = _read(ir_cap)
             rgb = rgb_reader.latest()
