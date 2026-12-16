@@ -1,0 +1,5 @@
+#%PAM-1.0
+# Substack for polkit. `sufficient` here ends this stack only, so the parent
+# service still runs howdy-preview-stop after pam_howdy returns.
+auth		sufficient	pam_howdy.so workaround=native-input
+auth		include		system-auth

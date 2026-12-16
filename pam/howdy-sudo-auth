@@ -1,0 +1,5 @@
+#%PAM-1.0
+# Substack for sudo. `sufficient` here ends this stack only, so the parent
+# service still runs howdy-preview-stop after pam_howdy returns.
+auth		sufficient	pam_howdy.so workaround=native
+auth		include		system-auth

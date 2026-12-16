@@ -34,8 +34,15 @@ howdy-preview-arm --secs 14
 
 PAM / hyprlock already call `~/.local/bin/howdy-preview-arm`.
 
-`sudo howdy add` / `sudo howdy test` keep the loopback alive after PAM auth (the
-session stop hook would otherwise kill the producer before Howdy opens `/dev/video8`).
+PAM calls `howdy-preview-stop` when `pam_authenticate` finishes. Howdy sits in a
+substack so its `sufficient` success does not skip that hook, and the hook runs
+only after `pam_howdy` returns — including the password conversation
+`workaround=native` is still cancelling when `howdy-compare` exits. hyprlock
+never opens a PAM session, so a session hook alone never released the cameras.
+
+`sudo howdy add` / `sudo howdy test` keep the loopback alive across that auth
+hook and session open (Howdy opens `/dev/video8` after auth). Session close
+releases it.
 
 ## Notes
 

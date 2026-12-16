@@ -1,0 +1,12 @@
+#%PAM-1.0
+# IR emitter, then framing preview, then face, then password.
+# Howdy is a substack so its sufficient success does not skip howdy-preview-stop.
+# hyprlock only calls pam_authenticate, so the session line never releases the cameras.
+# Do not include system-login — faillock/required unix can ignore howdy success.
+auth      optional    pam_exec.so quiet /usr/bin/linux-enable-ir-emitter run --config /home/chris/.config/linux-enable-ir-emitter.toml
+auth      optional    pam_exec.so seteuid quiet /home/chris/.local/bin/howdy-preview-arm
+auth      substack    howdy-hyprlock-auth
+auth      optional    pam_exec.so seteuid quiet /home/chris/.local/bin/howdy-preview-stop
+account   required    pam_unix.so
+session   optional    pam_exec.so seteuid quiet /home/chris/.local/bin/howdy-preview-stop
+session   required    pam_unix.so

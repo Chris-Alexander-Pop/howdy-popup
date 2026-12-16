@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# PAM session hook — tear down framing preview immediately after auth succeeds.
+# Tear down the framing preview when PAM auth finishes, and on session close.
+# howdy-preview-arm's service stacks call this after the howdy substack, because
+# `sufficient pam_howdy` would skip a later module in the same stack. Session
+# close also calls it: hyprlock never opens a session, sudo and polkit do.
 set -uo pipefail
 
 if [[ "$(id -u)" -eq 0 ]]; then

@@ -515,10 +515,10 @@ def run_preview(*, deadline: int, show_window: bool) -> int:
                         cli_gone_at = time.time()
                     elif time.time() - cli_gone_at >= 0.2:
                         break
-            # Normal auth used to close 120ms after howdy-compare exited. That
-            # process ends when the face matches, but pam_howdy is still in its
-            # password conversation, so the panel vanished while Howdy kept going.
-            # PAM session stop (or the until deadline) closes it instead.
+            # howdy-compare exits when the face matches, while pam_howdy may
+            # still be cancelling the password conversation. The auth-stack
+            # stop hook runs only after that module returns. This deadline is
+            # the backstop for an arm that never reaches the hook.
 
             ir = _read(ir_cap)
             rgb = rgb_reader.latest()
@@ -601,23 +601,41 @@ def _daemon_alive() -> bool:
     return b"howdy_popup" in cmdline
 
 
-def cmd_stop() -> int:
-    """Stop the preview immediately (PAM session hook / howdy-preview-stop).
+def _should_release_preview() -> bool:
+    """Release the cameras unless a Howdy CLI still has to open the relay.
 
-    Only the PAM session hook during `sudo howdy add|test` keeps the relay up
-    (Howdy opens the camera after auth). A leftover hold file must not block a
-    manual stop — that was making howdy-preview-stop a no-op after enroll.
+    `sudo howdy add|test` authenticates first and opens the camera afterwards.
+    The auth hook and session open both run before that open, so they hold.
+    Session close runs after the command has exited. SUDO_COMMAND still names
+    `howdy add|test` then, but the relay has to go. A manual stop is not PAM.
+    """
+    if os.environ.get("PAM_TYPE") == "close_session":
+        return True
+    if os.environ.get("PAM_SERVICE") and _invocation_needs_camera():
+        return False
+    return True
+
+
+def cmd_stop() -> int:
+    """Stop the preview (PAM auth hook, session hook, or howdy-preview-stop).
+
+    Auth and session-open during `sudo howdy add|test` keep the relay up,
+    because Howdy opens the camera after auth. Session close and a manual
+    stop always release. A leftover hold file must not block that — it was
+    making howdy-preview-stop a no-op after enroll.
     """
     log_path = runtime_dir() / "howdy-preview.log"
-    pam = bool(os.environ.get("PAM_SERVICE"))
-    if pam and _invocation_needs_camera():
+    pam_type = os.environ.get("PAM_TYPE", "")
+    if not _should_release_preview():
         deadline = _set_cli_hold()
         # If auth tore the daemon down already, bring it back before howdy add runs.
         if not (_daemon_alive() and ready_path().exists()):
             return cmd_arm(CLI_HOLD_SECS)
         try:
             with open(log_path, "a", encoding="utf-8") as lf:
-                lf.write(f"stop-py skip hold for howdy cli until={deadline}\n")
+                lf.write(
+                    f"stop-py skip hold for howdy cli type={pam_type} until={deadline}\n"
+                )
         except OSError:
             pass
         return 0
@@ -631,7 +649,9 @@ def cmd_stop() -> int:
     _reset_hyprlock_frame()
     try:
         with open(log_path, "a", encoding="utf-8") as lf:
-            lf.write(f"stop-py killed pam={pam}\n")
+            lf.write(
+                f"stop-py killed pam={bool(os.environ.get('PAM_SERVICE'))} type={pam_type}\n"
+            )
     except OSError:
         pass
     return 0

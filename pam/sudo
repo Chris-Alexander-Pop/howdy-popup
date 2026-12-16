@@ -1,0 +1,12 @@
+#%PAM-1.0
+# Face OR password for sudo (IR on first).
+# Howdy is a substack so its sufficient success does not skip howdy-preview-stop.
+# That hook runs when pam_authenticate finishes, after Howdy's own conversation.
+auth		optional	pam_exec.so quiet /usr/bin/linux-enable-ir-emitter run --config /home/chris/.config/linux-enable-ir-emitter.toml
+auth		optional	pam_exec.so seteuid quiet /home/chris/.local/bin/howdy-preview-arm
+auth		substack	howdy-sudo-auth
+auth		optional	pam_exec.so seteuid quiet /home/chris/.local/bin/howdy-preview-stop
+account		include		system-auth
+session		optional	pam_exec.so seteuid quiet /home/chris/.local/bin/howdy-preview-stop
+session		include		system-auth
+session		optional	pam_systemd.so class=none
